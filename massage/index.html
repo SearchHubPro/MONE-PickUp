@@ -13,7 +13,7 @@
   マッサージ店のバイト(受付と施術師の出張送迎)用のアプリ。ラウンジの送迎アプリ(../index.html)とは別のアプリ。
   2026-11-17 本人と決めたこと:
   ・行き先(お客さんの家・ホテルなど)の名前を押すと、今いる所から Googleマップのナビを開き、その日に「どこへ行ったか」だけ記録する
-  ・勤務は 19時スタート、終わりはふだん 1時(その日だけ 2時にもできる)。時給は 22時まで 1,220円、22時から 1,550円。経費なし(車は店の)
+  ・勤務は 19時スタート、終わりはふだん 1時(その日だけ 2時にもできる)。時給は 1,240円で時間に関係なく同じ(2026-11-30 本人の指定。前は 22時まで 1,220円・22時から 1,550円だった)。経費なし(車は店の)
   ・給料は 1日〜15日の分がその月の 25日払い、16日〜月末の分が次の月の 10日払い
   ・シフトの入力・家族に見せる機能はなし
   ・行き先は「個人宅/ホテル」で切り替え、名前・住所でさがす(2026-11-17 追加)
@@ -195,11 +195,7 @@
       <h2>時給・時間</h2>
       <div class="row">
         <div><label>始まり</label><input type="time" id="sStart"></div>
-        <div><label>時給が変わる時刻</label><input type="time" id="sSwitch"></div>
-      </div>
-      <div class="row">
-        <div><label>それまでの時給(円)</label><input type="number" id="sR1" inputmode="numeric"></div>
-        <div><label>それからの時給(円)</label><input type="number" id="sR2" inputmode="numeric"></div>
+        <div><label>時給(円)</label><input type="number" id="sRate" inputmode="numeric"></div>
       </div>
       <button class="btn primary" id="sSave">保存</button>
       <p class="hint">終わりは日ごとに「1時まで/2時まで」で選ぶ。変えた時給は、これから付ける日だけでなく全部の日の計算に使う。</p>
@@ -245,25 +241,32 @@
 
   // ---------- 保存 ----------
   const defaults = () => ({places:[], days:{}, visits:[], paid:{},
-    set:{start:"19:00", switchAt:"22:00", r1:1220, r2:1550}});
+    set:{start:"19:00", rate:1240}});
+  // 時給は1つ(2026-11-30 本人の指定で全部 1,240円)。前の形(22時まで r1・22時から r2・switchAt)が残っていたら 1,240円の1つにまとめる
+  function normSet(set){
+    const d=defaults().set, x=Object.assign({}, set||{});
+    const old = "r1" in x || "r2" in x || "switchAt" in x;
+    const out={start:/^\d{2}:\d{2}$/.test(x.start||"")?x.start:d.start, rate: !old && +x.rate>0 ? +x.rate : d.rate};
+    return {set:out, changed: old || JSON.stringify(out)!==JSON.stringify(set||{})};
+  }
   function load(){
-    try{ const s=localStorage.getItem(KEY_DATA); if(s){ const d=Object.assign(defaults(), JSON.parse(s)); d.set=Object.assign(defaults().set, d.set||{}); return d; } }catch(e){}
+    try{ const s=localStorage.getItem(KEY_DATA); if(s){ const d=Object.assign(defaults(), JSON.parse(s)); const n=normSet(d.set); d.set=n.set; if(n.changed) d._setChanged=true; return d; } }catch(e){}
     return defaults();
   }
   function save(){ try{ localStorage.setItem(KEY_DATA, JSON.stringify(data)); return true; }catch(e){ toast("保存できへんかった"); return false; } }
   let data=load();
+  if(data._setChanged){ delete data._setChanged; try{ localStorage.setItem(KEY_DATA, JSON.stringify(data)); }catch(e){} }
   ["places","visits"].forEach(k=>{ if(!Array.isArray(data[k])) data[k]=[]; });
   ["days","paid"].forEach(k=>{ if(!data[k] || typeof data[k]!=="object") data[k]={}; });
 
   // ---------- 給料の計算 ----------
-  // 始まり(既定 19:00)〜終わり(1:00 か 2:00、0〜6時は次の日)。時給が変わる時刻(既定 22:00)までは r1、それからは r2
+  // 始まり(既定 19:00)〜終わり(1:00 か 2:00、0〜6時は次の日)× 時給(既定 1,240円、時間に関係なく同じ)
   const toMin = t => { const m=/^(\d{1,2}):(\d{2})/.exec(t||""); if(!m) return null; let v=+m[1]*60+ +m[2]; if(+m[1]<DAY_CUTOFF) v+=1440; return v; };
   function dayPay(date){
     const dd=data.days[date]; if(!dd) return null;
-    const s=toMin(dd.start||data.set.start), e=toMin(dd.end||"01:00"), sw=toMin(data.set.switchAt);
+    const s=toMin(dd.start||data.set.start), e=toMin(dd.end||"01:00");
     if(s==null || e==null || e<=s) return null;
-    const a=Math.max(0, Math.min(e,sw)-s), b=Math.max(0, e-Math.max(s,sw));
-    return {min:e-s, pay:Math.round(a/60*(+data.set.r1||0) + b/60*(+data.set.r2||0))};
+    return {min:e-s, pay:Math.round((e-s)/60*(+data.set.rate||0))};
   }
   const fmtDur = m => `${Math.floor(m/60)}時間${m%60?pad(m%60)+"分":""}`;
 
@@ -441,12 +444,12 @@
   };
 
   // ---------- 設定:時給 ----------
-  function fillSettings(){ $("sStart").value=data.set.start; $("sSwitch").value=data.set.switchAt; $("sR1").value=data.set.r1; $("sR2").value=data.set.r2; }
+  function fillSettings(){ $("sStart").value=data.set.start; $("sRate").value=data.set.rate; }
   $("sSave").onclick=()=>{
-    const r1=parseInt($("sR1").value,10), r2=parseInt($("sR2").value,10);
-    if(!(r1>0) || !(r2>0)){ toast("時給は数字で入れてな"); return; }
-    if(!/^\d{2}:\d{2}$/.test($("sStart").value) || !/^\d{2}:\d{2}$/.test($("sSwitch").value)){ toast("時刻を入れてな"); return; }
-    data.set={start:$("sStart").value, switchAt:$("sSwitch").value, r1, r2}; save(); renderAll(); toast("保存したで");
+    const rate=parseInt($("sRate").value,10);
+    if(!(rate>0)){ toast("時給は数字で入れてな"); return; }
+    if(!/^\d{2}:\d{2}$/.test($("sStart").value)){ toast("時刻を入れてな"); return; }
+    data.set={start:$("sStart").value, rate}; save(); renderAll(); toast("保存したで");
   };
 
   // ---------- 読み込み・バックアップ ----------
@@ -464,7 +467,7 @@
       if(j.app!=="massage") throw new Error("このアプリのファイルとちゃう");
       if(j.data){
         if(!confirm(`バックアップで全部上書きする?(行き先${(j.data.places||[]).length}件・出勤${Object.keys(j.data.days||{}).length}日)`)) return;
-        data=Object.assign(defaults(), j.data); data.set=Object.assign(defaults().set, data.set||{});
+        data=Object.assign(defaults(), j.data); data.set=normSet(data.set).set;
         ["places","visits"].forEach(k=>{ if(!Array.isArray(data[k])) data[k]=[]; });
         ["days","paid"].forEach(k=>{ if(!data[k] || typeof data[k]!=="object") data[k]={}; });
       }else if(Array.isArray(j.places)){
