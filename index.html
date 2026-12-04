@@ -287,7 +287,7 @@
     <div class="stats money four">
       <div class="stat"><div class="n" id="stWage">0</div><div class="l">日当 合計</div></div>
       <div class="stat"><div class="n" id="stGas">0</div><div class="l">ガソリン代</div></div>
-      <div class="stat"><div class="n" id="stExp">0</div><div class="l">経費 合計</div></div>
+      <div class="stat"><div class="n" id="stExp">0</div><div class="l">経費(別途)</div></div>
       <div class="stat"><div class="n" id="stNet" style="color:var(--ok)">0</div><div class="l">差し引き 合計</div></div>
     </div>
     <div class="stats money">
@@ -340,7 +340,7 @@
       <input id="exAmt" type="number" min="0" step="1" inputmode="numeric" placeholder="例:500">
       <label>中身</label>
       <input id="exWhat" placeholder="例:駐車場・洗車・飲み物" autocomplete="off">
-      <p class="hint" id="exHint">経費は差し引き日当から引く(時給も下がる)。店からもらう支払いの額は変わらへん。</p>
+      <p class="hint" id="exHint">経費は店から別にもらう(次の支払いに足す)。差し引き日当・時給からは引かへん。</p>
       <div class="row">
         <button class="btn" id="exCancel">やめる</button>
         <button class="btn primary" id="exSave">保存</button>
@@ -1260,16 +1260,17 @@
     const dd=data.days[date]||{wage:8000, gas:+data.gasPrice||0, eff:+data.fuelEff||10};
     const km=data.logs.filter(l=>l.date===date).reduce((s,l)=>s+(+l.km||0),0);
     const gas=Math.round(km/(+dd.eff||10)*(+dd.gas||0));
-    const bonus=expOf(dd,"bonus");
-    return {wage:(+dd.wage||0)+bonus, net:(+dd.wage||0)+bonus-gas-expOf(dd)};   // wage は店からもらう額(日当+追加報酬)
+    const bonus=expOf(dd,"bonus"), exp=expOf(dd);
+    // wage は店からもらう額(日当+追加報酬+経費)。経費は 2026-12-05 から店から別にもらう(立て替え分)ので足す。net(手取り)は日当+追加報酬−ガソリン代
+    return {wage:(+dd.wage||0)+bonus+exp, net:(+dd.wage||0)+bonus-gas, gas, exp};
   }
-  // 支払日ごとのまとまり {pay, mon, sat, days[], wage, net} を支払日の古い順で
+  // 支払日ごとのまとまり {pay, mon, sat, days[], wage, net, gas, exp} を支払日の古い順で
   function payGroups(){
     const byPay={};
     [...new Set(data.logs.map(l=>l.date))].sort().forEach(day=>{
       const wk=payWeekOf(day), m=dayMoneyPeek(day);
-      const g = byPay[wk.pay] || (byPay[wk.pay]={pay:wk.pay, mon:wk.mon, sat:wk.sat, days:[], wage:0, net:0});
-      g.days.push(day); g.wage+=m.wage; g.net+=m.net;
+      const g = byPay[wk.pay] || (byPay[wk.pay]={pay:wk.pay, mon:wk.mon, sat:wk.sat, days:[], wage:0, net:0, gas:0, exp:0});
+      g.days.push(day); g.wage+=m.wage; g.net+=m.net; g.gas+=m.gas; g.exp+=m.exp;
     });
     return Object.values(byPay).sort((a,b)=>a.pay.localeCompare(b.pay));
   }
@@ -1283,7 +1284,7 @@
     else{
       const g=up[0], going=g.sat>=today;
       h=`<div><span class="big">${mdw(g.pay)} ${yen(g.wage)}</span>${data.paid[g.pay]?' <span class="badge b-ok">受け取り済み</span>':""}</div>
-        <div class="muted">${md(g.mon)}〜${md(g.sat)} の${g.days.length}日分${going?"(途中)":""}・手取り ${yen(g.net)}(ガソリン代・経費 ${yen(g.wage-g.net)} 引き)</div>`;
+        <div class="muted">${md(g.mon)}〜${md(g.sat)} の${g.days.length}日分${going?"(途中)":""}・手取り ${yen(g.net)}(ガソリン代 ${yen(g.gas)} 引き${g.exp?`・経費 ${yen(g.exp)} は立て替えの戻り`:""})</div>`;
       if(up[1]){ const g2=up[1]; h+=`<div class="muted" style="margin-top:4px">その次 ${mdw(g2.pay)} ${yen(g2.wage)}(${md(g2.mon)}〜${g2.sat>=today?" 途中":md(g2.sat)} ${g2.days.length}日分)</div>`; }
     }
     const late=groups.filter(g=>g.pay<today && !data.paid[g.pay]);
@@ -1414,7 +1415,8 @@
     const gas=Math.round(km/(+dd.eff||10)*(+dd.gas||0));
     const exp=expOf(dd), bonus=expOf(dd,"bonus");
     // wage=日当(ボタンの額)、bonus=追加報酬、pay=店からもらう額(日当+追加報酬)、net=差し引き日当(日当+追加報酬−ガソリン代−経費)
-    return {wage:+dd.wage||0, bonus, pay:(+dd.wage||0)+bonus, bonuses:Array.isArray(dd.bonus)?dd.bonus:[], km, gas, exp, exps:Array.isArray(dd.exps)?dd.exps:[], net:(+dd.wage||0)+bonus-gas-exp, gasPrice:+dd.gas||0, eff:+dd.eff||10};
+    // 経費は 2026-12-05 から店から別にもらう(本人の指定)ので、差し引き日当(net)からは引かない
+    return {wage:+dd.wage||0, bonus, pay:(+dd.wage||0)+bonus, bonuses:Array.isArray(dd.bonus)?dd.bonus:[], km, gas, exp, exps:Array.isArray(dd.exps)?dd.exps:[], net:(+dd.wage||0)+bonus-gas, gasPrice:+dd.gas||0, eff:+dd.eff||10};
   }
   // その日の経費(days[日付].exps)・追加報酬(days[日付].bonus)の合計。どちらも [{id, amt, what}]
   function expOf(dd, kind="exps"){ return (dd && Array.isArray(dd[kind]) ? dd[kind] : []).reduce((s,e)=>s+(+e.amt||0),0); }
@@ -1514,7 +1516,7 @@
           ${m.bonuses.map(e=>`<div class="exp bonus" data-bonus="${day}|${e.id}"><span class="muted">追加報酬 ${esc(e.what||"(中身なし)")}</span><b>+${yen(+e.amt||0)}</b></div>`).join("")}
           <button class="expadd" data-bonusadd="${day}" ${locked?"disabled":""}>＋ 追加報酬</button>
           <div>走行距離 ${m.km.toFixed(1)}km / ガソリン代 ${yen(m.gas)} <span class="muted">(${m.gasPrice}円/L・${m.eff}km/L)</span></div>
-          ${m.exps.map(e=>`<div class="exp" data-exp="${day}|${e.id}"><span class="muted">経費 ${esc(e.what||"(中身なし)")}</span><b>${yen(+e.amt||0)}</b></div>`).join("")}
+          ${m.exps.map(e=>`<div class="exp" data-exp="${day}|${e.id}"><span class="muted">経費(別途もらう) ${esc(e.what||"(中身なし)")}</span><b>${yen(+e.amt||0)}</b></div>`).join("")}
           <button class="expadd" data-expadd="${day}" ${locked?"disabled":""}>＋ 経費</button>
           <div class="net">差し引き日当 ${yen(m.net)}</div>
           <div class="work">
@@ -1674,9 +1676,9 @@
 
   // ---------- 経費・追加報酬 ----------
   // どちらも日ごとに何件でも入れられる(経費=days[日付].exps、追加報酬=days[日付].bonus。[{id, amt, what}])。
-  // 経費は差し引き日当(=時給)から引く。支払い(店からもらう額)は変えない。
+  // 経費は店から別にもらう(2026-12-05 本人の指定。前は差し引き日当から引いていた)。次の支払いに足し、差し引き日当(=時給)からは引かない。
   // 追加報酬(2026-10-23 本人の指定)は日当に足す。差し引き日当・時給・日当 合計・次の支払いも増える。日当のボタン・自動は変えない
-  const EXK={exps:{name:"経費", ph:"例:駐車場・洗車・飲み物", hint:"経費は差し引き日当から引く(時給も下がる)。店からもらう支払いの額は変わらへん。"},
+  const EXK={exps:{name:"経費", ph:"例:駐車場・洗車・飲み物", hint:"経費は店から別にもらう(次の支払いに足す)。差し引き日当・時給からは引かへん。"},
              bonus:{name:"追加報酬", ph:"例:遠方手当・延長", hint:"追加報酬は日当に足す(差し引き日当・時給・次の支払いも増える)。"}};
   function openExpForm(day, id, kind="exps"){
     if(data.locked){ toast("ロック中やで"); return; }
