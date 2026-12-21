@@ -17,6 +17,7 @@
   ・給料は 1日〜15日の分がその月の 25日払い、16日〜月末の分が次の月の 10日払い
   ・シフトの入力・家族に見せる機能はなし
   ・行き先は「個人宅/ホテル」で切り替え、名前・住所でさがす(2026-11-17 追加)
+  ・下のタブに「閉店」チェックリスト(2026-12-21 追加)。チェックは日ごと(朝6時で次の日)にまっさらに戻る。項目は設定で足す・消す・並べ替え
   ・お客さんの名前・住所はこのファイルに書かない(GitHub で誰でも見られるため)。本人のスマホで「読み込み」してスマホの中だけに置く
   データはこのスマホのブラウザの中(localStorage の massage.data.v1)だけ。ラウンジの方(sougei.data.v1)とは混ざらない。
 -->
@@ -106,6 +107,17 @@
   .plist .pl{display:flex;justify-content:space-between;gap:8px;padding:10px 2px;border-bottom:1px solid var(--line);cursor:pointer}
   .plist .pl:last-child{border-bottom:0}
   .plist .pl>div{min-width:0}
+  .ck{display:flex;align-items:center;gap:12px;width:100%;text-align:left;background:var(--card2);border:1px solid var(--line);border-radius:12px;
+    padding:15px 14px;margin-top:8px;color:var(--text);font-family:inherit;font-size:17px;font-weight:700}
+  .ck .box{flex:none;width:28px;height:28px;border-radius:8px;border:2px solid var(--sub);display:flex;align-items:center;justify-content:center;font-size:18px;color:var(--accent-t)}
+  .ck.done{background:#1c2a24;border-color:#2f5a45;color:var(--sub)}
+  .ck.done .box{background:var(--ok);border-color:var(--ok)}
+  .ck.done .tx{text-decoration:line-through}
+  .cki{display:flex;align-items:center;gap:6px;padding:8px 0;border-bottom:1px solid var(--line)}
+  .cki:last-child{border-bottom:0}
+  .cki span{flex:1;min-width:0}
+  .cki button{flex:none;border:1px solid var(--line);background:var(--card2);color:var(--text);border-radius:8px;padding:6px 10px;font-family:inherit;font-size:14px}
+  .allok{margin-top:12px;text-align:center;color:var(--ok);font-weight:800;font-size:18px}
   #toast{position:fixed;left:50%;bottom:90px;transform:translateX(-50%);background:#000c;color:#fff;padding:10px 16px;border-radius:12px;
     font-size:14px;opacity:0;transition:opacity .2s;pointer-events:none;z-index:50;max-width:90%;text-align:center}
   #toast.on{opacity:1}
@@ -172,8 +184,24 @@
     </div>
   </section>
 
+  <!-- ===== 閉店チェックリスト ===== -->
+  <section class="view" id="v-close">
+    <div class="card">
+      <h2 id="ckTitle">閉店チェックリスト</h2>
+      <div class="muted" id="ckCount"></div>
+      <div id="ckList"></div>
+      <div id="ckAll"></div>
+      <button class="btn" id="ckReset">チェックを全部はずす</button>
+    </div>
+  </section>
+
   <!-- ===== 設定 ===== -->
   <section class="view" id="v-set">
+    <div class="card">
+      <h2>閉店チェックリストの項目</h2>
+      <div id="ckEdit"></div>
+      <div class="row" style="margin-top:8px"><input id="ckNew" placeholder="足す項目(例:エアコン消す)" autocomplete="off"><button class="btn small" id="ckAdd" style="flex:none">＋ 足す</button></div>
+    </div>
     <div class="card">
       <h2>行き先の登録</h2>
       <div class="plist" id="plist"></div>
@@ -212,6 +240,7 @@
 <nav>
   <button data-v="go" class="on"><span>🚗</span>行き先</button>
   <button data-v="log"><span>📅</span>記録</button>
+  <button data-v="close"><span>✅</span>閉店</button>
   <button data-v="set"><span>⚙️</span>設定</button>
 </nav>
 </div>
@@ -240,7 +269,10 @@
   function toast(msg){ const t=$("toast"); t.textContent=msg; t.classList.add("on"); clearTimeout(toastTimer); toastTimer=setTimeout(()=>t.classList.remove("on"),2800); }
 
   // ---------- 保存 ----------
-  const defaults = () => ({places:[], days:{}, visits:[], paid:{},
+  // 閉店チェックリストの項目(2026-12-21 本人が言った7つ。設定で変えられる)
+  const CHECK_DEFAULT=["日計表・報告書印刷","現金金種表入力","BGM消す","電気消す","電話を転送にする","金庫鍵なおす","扉ロック・シャッター"];
+  const defaults = () => ({places:[], days:{}, visits:[], paid:{}, checks:{},
+    checklist:CHECK_DEFAULT.map((t,i)=>({id:"c"+(i+1), text:t})),
     set:{start:"19:00", rate:1240}});
   // 時給は1つ(2026-11-30 本人の指定で全部 1,240円)。前の形(22時まで r1・22時から r2・switchAt)が残っていたら 1,240円の1つにまとめる
   function normSet(set){
@@ -257,7 +289,8 @@
   let data=load();
   if(data._setChanged){ delete data._setChanged; try{ localStorage.setItem(KEY_DATA, JSON.stringify(data)); }catch(e){} }
   ["places","visits"].forEach(k=>{ if(!Array.isArray(data[k])) data[k]=[]; });
-  ["days","paid"].forEach(k=>{ if(!data[k] || typeof data[k]!=="object") data[k]={}; });
+  ["days","paid","checks"].forEach(k=>{ if(!data[k] || typeof data[k]!=="object") data[k]={}; });
+  if(!Array.isArray(data.checklist)) data.checklist=defaults().checklist;
 
   // ---------- 給料の計算 ----------
   // 始まり(既定 19:00)〜終わり(1:00 か 2:00、0〜6時は次の日)× 時給(既定 1,240円、時間に関係なく同じ)
@@ -469,7 +502,8 @@
         if(!confirm(`バックアップで全部上書きする?(行き先${(j.data.places||[]).length}件・出勤${Object.keys(j.data.days||{}).length}日)`)) return;
         data=Object.assign(defaults(), j.data); data.set=normSet(data.set).set;
         ["places","visits"].forEach(k=>{ if(!Array.isArray(data[k])) data[k]=[]; });
-        ["days","paid"].forEach(k=>{ if(!data[k] || typeof data[k]!=="object") data[k]={}; });
+        ["days","paid","checks"].forEach(k=>{ if(!data[k] || typeof data[k]!=="object") data[k]={}; });
+        if(!Array.isArray(data.checklist)) data.checklist=defaults().checklist;
       }else if(Array.isArray(j.places)){
         // 同じ名前の行き先は増やさない。ファイルに種類(kind)があれば、その行き先の種類だけ合わせる(前に読み込んだホテルを「ホテル」にする用)
         const have=new Map(data.places.map(p=>[p.name,p])), add=j.places.filter(p=>p && p.name && !have.has(p.name));
@@ -483,13 +517,45 @@
     e.target.value="";
   };
 
+  // ---------- 閉店チェックリスト ----------
+  // チェックは日ごと(朝6時までは前の日)に data.checks[日付][項目id] に持つので、次の日はまっさら。古い日の分は60日で消す
+  function renderCheck(){
+    const date=bizDate(), d=parseYmd(date), done=data.checks[date]||{};
+    const items=data.checklist, n=items.filter(x=>done[x.id]).length;
+    $("ckTitle").textContent=`閉店チェックリスト ${d.getMonth()+1}/${d.getDate()}(${WD[d.getDay()]})`;
+    $("ckCount").textContent = items.length ? `${n} / ${items.length} できた` : "";
+    $("ckList").innerHTML = items.length ? items.map(x=>`<button class="ck ${done[x.id]?"done":""}" data-ck="${x.id}"><span class="box">${done[x.id]?"✓":""}</span><span class="tx">${esc(x.text)}</span></button>`).join("")
+      : '<p class="hint">項目がないで。「設定」で足してな。</p>';
+    $("ckAll").innerHTML = items.length && n===items.length ? '<div class="allok">全部できた ✓ おつかれさま</div>' : "";
+    $("ckList").querySelectorAll("[data-ck]").forEach(b=>b.onclick=()=>{
+      const t=bizDate(), m=data.checks[t]||(data.checks[t]={}), k=b.dataset.ck;
+      if(m[k]) delete m[k]; else m[k]=true;
+      const old=ymd(new Date(Date.now()-60*86400000));
+      Object.keys(data.checks).forEach(x=>{ if(x<old) delete data.checks[x]; });
+      save(); renderCheck();
+    });
+    // 設定:項目の並べ替え・消す
+    $("ckEdit").innerHTML = items.length ? items.map((x,i)=>`<div class="cki"><span>${esc(x.text)}</span>
+        <button data-ckup="${i}" ${i===0?"disabled":""}>↑</button><button data-ckdn="${i}" ${i===items.length-1?"disabled":""}>↓</button><button class="danger" data-ckdel="${i}">消す</button></div>`).join("")
+      : '<p class="hint">項目がないで</p>';
+    const mv=(i,j)=>{ const a=data.checklist; [a[i],a[j]]=[a[j],a[i]]; save(); renderCheck(); };
+    $("ckEdit").querySelectorAll("[data-ckup]").forEach(b=>b.onclick=()=>mv(+b.dataset.ckup, +b.dataset.ckup-1));
+    $("ckEdit").querySelectorAll("[data-ckdn]").forEach(b=>b.onclick=()=>mv(+b.dataset.ckdn, +b.dataset.ckdn+1));
+    $("ckEdit").querySelectorAll("[data-ckdel]").forEach(b=>b.onclick=()=>{ const x=data.checklist[+b.dataset.ckdel];
+      if(!x || !confirm(`「${x.text}」を消す?`)) return; data.checklist.splice(+b.dataset.ckdel,1); save(); renderCheck(); });
+  }
+  $("ckAdd").onclick=()=>{ const t=$("ckNew").value.trim(); if(!t){ toast("項目を入れてな"); return; }
+    data.checklist.push({id:uid(), text:t}); $("ckNew").value=""; save(); renderCheck(); toast(`「${t}」を足したで`); };
+  $("ckReset").onclick=()=>{ const t=bizDate(); if(!data.checks[t] || !Object.keys(data.checks[t]).length) return;
+    if(!confirm("今日のチェックを全部はずす?")) return; delete data.checks[t]; save(); renderCheck(); };
+
   // ---------- 画面の切り替え ----------
   document.querySelectorAll("nav button").forEach(b=>b.onclick=()=>{
     document.querySelectorAll("nav button").forEach(x=>x.classList.toggle("on",x===b));
     document.querySelectorAll(".view").forEach(v=>v.classList.toggle("on",v.id==="v-"+b.dataset.v));
     $("scroller").scrollTop=0; renderAll();
   });
-  function renderAll(){ renderToday(); renderPlaces(); renderLog(); renderPlist(); }
+  function renderAll(){ renderToday(); renderPlaces(); renderLog(); renderPlist(); renderCheck(); }
   function tick(){ const n=new Date(); $("clock").textContent=hm(n); }
   tick(); setInterval(tick,15000);
   document.addEventListener("visibilitychange",()=>{ if(!document.hidden){ fitHeight(); tick(); renderAll(); } });
