@@ -13,7 +13,7 @@
   マッサージ店のバイト(受付と施術師の出張送迎)用のアプリ。ラウンジの送迎アプリ(../index.html)とは別のアプリ。
   2026-11-17 本人と決めたこと:
   ・行き先(お客さんの家・ホテルなど)の名前を押すと、今いる所から Googleマップのナビを開き、その日に「どこへ行ったか」だけ記録する
-  ・勤務は 19時スタート、終わりはふだん 1時(その日だけ 2時にもできる)。時給は 1,240円で時間に関係なく同じ(2026-11-30 本人の指定。前は 22時まで 1,220円・22時から 1,550円だった)。経費なし(車は店の)
+  ・勤務は 19時スタート、終わりはふだん 1時(2026-12-28 から、延長は 1:15〜3:00 を15分きざみで選べる。前は 2時だけ)。時給は 1,240円で時間に関係なく同じ(2026-11-30 本人の指定。前は 22時まで 1,220円・22時から 1,550円だった)。経費なし(車は店の)
   ・給料は 1日〜15日の分がその月の 25日払い、16日〜月末の分が次の月の 10日払い
   ・シフトの入力・家族に見せる機能はなし
   ・行き先は「個人宅/ホテル」で切り替え、名前・住所でさがす(2026-11-17 追加)
@@ -67,6 +67,9 @@
   .seg button{flex:1;border:1px solid var(--line);background:var(--card2);color:var(--sub);border-radius:10px;padding:11px 0;
     font-size:15px;font-weight:700;font-family:inherit}
   .seg button.on{background:var(--accent);border-color:var(--accent);color:var(--accent-t)}
+  .seg select{flex:1;min-width:0;-webkit-appearance:none;appearance:none;border:1px solid var(--line);background:var(--card2);color:var(--sub);border-radius:10px;
+    padding:11px 0;font-size:15px;font-weight:700;font-family:inherit;text-align:center;text-align-last:center}
+  .seg select.on{background:var(--accent);border-color:var(--accent);color:var(--accent-t)}
   .big{font-size:22px;font-weight:800}
   .pay{color:var(--ok);font-weight:800}
   /* 行き先 */
@@ -138,7 +141,7 @@
       <div id="todayState" class="muted"></div>
       <div class="seg" style="margin-top:8px">
         <button id="tEnd1" data-end="01:00">1時まで</button>
-        <button id="tEnd2" data-end="02:00">2時まで</button>
+        <select id="tEnd2" class="endsel" aria-label="延長"></select>
         <button id="tOff">休み</button>
       </div>
       <div style="margin-top:10px">今日の給料 <span class="pay big" id="todayPay">—</span></div>
@@ -171,14 +174,14 @@
     </div>
     <div class="card">
       <div class="cal" id="cal"></div>
-      <div class="legend"><span><span class="dot"></span>出勤(1時まで)</span><span><span class="dot late"></span>2時まで</span><span><span style="color:var(--warn);font-weight:800">¥</span> 給料日</span><span>日をタップでその日を見る・直す</span></div>
+      <div class="legend"><span><span class="dot"></span>出勤(1時まで)</span><span><span class="dot late"></span>延長(1時より後)</span><span><span style="color:var(--warn);font-weight:800">¥</span> 給料日</span><span>日をタップでその日を見る・直す</span></div>
       <div id="payList"></div>
     </div>
     <div class="card" id="dayCard" style="display:none">
       <h2 id="dayTitle"></h2>
       <div class="seg">
         <button id="dEnd1" data-end="01:00">1時まで</button>
-        <button id="dEnd2" data-end="02:00">2時まで</button>
+        <select id="dEnd2" class="endsel" aria-label="延長"></select>
         <button id="dOff">休み</button>
       </div>
       <div style="margin-top:10px" id="dayPay"></div>
@@ -229,7 +232,7 @@
         <div><label>時給(円)</label><input type="number" id="sRate" inputmode="numeric"></div>
       </div>
       <button class="btn primary" id="sSave">保存</button>
-      <p class="hint">終わりは日ごとに「1時まで/2時まで」で選ぶ。変えた時給は、これから付ける日だけでなく全部の日の計算に使う。</p>
+      <p class="hint">終わりは日ごとに「1時まで/延長(1:15〜3:00)」で選ぶ。変えた時給は、これから付ける日だけでなく全部の日の計算に使う。</p>
     </div>
     <div class="card">
       <h2>読み込み・バックアップ</h2>
@@ -307,7 +310,17 @@
   const fmtDur = m => `${Math.floor(m/60)}時間${m%60?pad(m%60)+"分":""}`;
 
   // ---------- 勤務 ----------
-  function setWork(date, end){   // end: "01:00"/"02:00"、null で休み(その日の勤務を消す。行った所の記録は残す)
+  // 延長の終わり(2026-12-28 本人の指定で 15分きざみ。上限 3:00 は Claude が置いた仮の値)
+  const EXT_ENDS=[]; for(let m=75;m<=180;m+=15) EXT_ENDS.push(`${pad(Math.floor(m/60))}:${pad(m%60)}`);
+  const isExt = end => !!end && end!=="01:00";
+  const endLabel = end => { const m=/^(\d{2}):(\d{2})$/.exec(end||"01:00"); return m ? `${+m[1]}時${m[2]==="00"?"":(+m[2])+"分"}` : "1時"; };
+  function fillEndSel(sel, dd){   // 延長の選ぶ欄。延長の日はその時刻を選んだ状態で青緑に
+    const cur = dd && isExt(dd.end) ? dd.end : "";
+    sel.innerHTML = `<option value="" disabled ${cur?"":"selected"}>延長</option>` + EXT_ENDS.map(e=>`<option value="${e}" ${e===cur?"selected":""}>${endLabel(e)}まで</option>`).join("")
+      + (cur && !EXT_ENDS.includes(cur) ? `<option value="${cur}" selected>${endLabel(cur)}まで</option>` : "");
+    sel.classList.toggle("on", !!cur);
+  }
+  function setWork(date, end){   // end: "01:00" か延長の "01:15"〜"03:00"、null で休み(その日の勤務を消す。行った所の記録は残す)
     if(end){ data.days[date]=Object.assign(data.days[date]||{}, {end}); }
     else delete data.days[date];
     save();
@@ -357,16 +370,16 @@
   function renderToday(){
     const date=bizDate(), d=parseYmd(date), dd=data.days[date], dp=dayPay(date);
     $("todayTitle").textContent=`今日 ${d.getMonth()+1}/${d.getDate()}(${WD[d.getDay()]})`;
-    $("todayState").textContent = dd ? `${data.set.start} 〜 ${dd.end==="02:00"?"2時":"1時"}(${fmtDur(dp?dp.min:0)})` : "まだ出勤になってへん(行き先を押すか、1時まで/2時までを押す)";
-    $("tEnd1").classList.toggle("on", !!dd && dd.end!=="02:00");
-    $("tEnd2").classList.toggle("on", !!dd && dd.end==="02:00");
+    $("todayState").textContent = dd ? `${data.set.start} 〜 ${endLabel(dd.end)}(${fmtDur(dp?dp.min:0)})` : "まだ出勤になってへん(行き先を押すか、1時まで/延長を選ぶ)";
+    $("tEnd1").classList.toggle("on", !!dd && !isExt(dd.end));
+    fillEndSel($("tEnd2"), dd);
     $("tOff").classList.toggle("on", !dd);
     $("todayPay").textContent = dp ? yen(dp.pay) : "—";
     $("todayVisits").innerHTML=visitsHtml(date);
     $("todayVisits").querySelectorAll("[data-visit]").forEach(el=>el.onclick=()=>delVisit(el.dataset.visit));
   }
   $("tEnd1").onclick=()=>{ setWork(bizDate(),"01:00"); renderAll(); };
-  $("tEnd2").onclick=()=>{ setWork(bizDate(),"02:00"); renderAll(); toast("今日は 2時までにしたで"); };
+  $("tEnd2").onchange=e=>{ const v=e.target.value; if(!v) return; setWork(bizDate(),v); renderAll(); toast(`今日は ${endLabel(v)}までにしたで`); };
   $("tOff").onclick=()=>{ if(data.days[bizDate()] && !confirm("今日を休みにする?(給料に入らなくなる)")) return; setWork(bizDate(),null); renderAll(); };
 
   // ---------- 給料日 ----------
@@ -426,7 +439,7 @@
     for(let n=1;n<=last;n++){
       const k=`${mk}-${pad(n)}`, w=new Date(view.y,view.m,n).getDay(), dd=data.days[k];
       h+=`<button class="d ${w===0?"sun":w===6?"sat":""} ${k===today?"today":""} ${k===selDay?"sel":""}" data-cal="${k}"><span class="num">${n}</span>
-        ${dd?`<span class="dot ${dd.end==="02:00"?"late":""}"></span>`:""}${payDays.has(k)?'<span class="paymk">¥</span>':""}</button>`;
+        ${dd?`<span class="dot ${isExt(dd.end)?"late":""}"></span>`:""}${payDays.has(k)?'<span class="paymk">¥</span>':""}</button>`;
     }
     $("cal").innerHTML=h;
     $("cal").querySelectorAll("[data-cal]").forEach(b=>b.onclick=()=>{ selDay = selDay===b.dataset.cal ? null : b.dataset.cal; renderLog(); });
@@ -437,15 +450,15 @@
     const d=parseYmd(selDay), dd=data.days[selDay], dp=dayPay(selDay);
     $("dayCard").style.display="block";
     $("dayTitle").textContent=`${d.getMonth()+1}月${d.getDate()}日(${WD[d.getDay()]})`;
-    $("dEnd1").classList.toggle("on", !!dd && dd.end!=="02:00");
-    $("dEnd2").classList.toggle("on", !!dd && dd.end==="02:00");
+    $("dEnd1").classList.toggle("on", !!dd && !isExt(dd.end));
+    fillEndSel($("dEnd2"), dd);
     $("dOff").classList.toggle("on", !dd);
-    $("dayPay").innerHTML = dp ? `${data.set.start} 〜 ${dd.end==="02:00"?"2時":"1時"}(${fmtDur(dp.min)}) <span class="pay">${yen(dp.pay)}</span><div class="muted">給料日 ${mdw(payOf(selDay).pay)}</div>` : '<span class="muted">休み</span>';
+    $("dayPay").innerHTML = dp ? `${data.set.start} 〜 ${endLabel(dd.end)}(${fmtDur(dp.min)}) <span class="pay">${yen(dp.pay)}</span><div class="muted">給料日 ${mdw(payOf(selDay).pay)}</div>` : '<span class="muted">休み</span>';
     $("dayVisits").innerHTML=visitsHtml(selDay);
     $("dayVisits").querySelectorAll("[data-visit]").forEach(el=>el.onclick=()=>delVisit(el.dataset.visit));
   }
   $("dEnd1").onclick=()=>{ setWork(selDay,"01:00"); renderAll(); };
-  $("dEnd2").onclick=()=>{ setWork(selDay,"02:00"); renderAll(); };
+  $("dEnd2").onchange=e=>{ const v=e.target.value; if(!v) return; setWork(selDay,v); renderAll(); };
   $("dOff").onclick=()=>{ if(data.days[selDay] && !confirm("この日を休みにする?(給料に入らなくなる)")) return; setWork(selDay,null); renderAll(); };
 
   // ---------- 設定:行き先 ----------
